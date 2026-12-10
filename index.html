@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FastReading — 독시야 확장 트레이닝</title>
+  <link rel="icon" href="favicon.ico" type="image/x-icon" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- Main White Training Stage (M1) -->
+  <main id="stage" class="stage" aria-label="독시야 트레이닝 화면">
+    <!-- Invisible boundary debug guide (optional in settings, OFF by default) -->
+    <svg id="guide-layer" class="guide-layer" aria-hidden="true"></svg>
+
+    <!-- Peripheral dots layer (M2) -->
+    <div id="dots-layer" class="dots-layer" aria-hidden="true"></div>
+
+    <!-- Center fixation dot (M1) -->
+    <div id="center-dot-wrap" class="center-dot-wrap" aria-hidden="true">
+      <div id="feedback-ring" class="feedback-ring"></div>
+      <div id="center-dot" class="center-dot"></div>
+      <div id="feedback-label" class="feedback-label"></div>
+    </div>
+  </main>
+
+  <!-- Stage Transition Toast Popup (non-blocking) -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Minimal Top-Left HUD (visible during training) -->
+  <div id="hud-left" class="hud-left hidden">
+    <button id="btn-home" class="icon-btn subtle" title="트레이닝 종료 / 시작 화면 (Esc)" aria-label="시작 화면으로">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 10.5L12 3l9 7.5"></path>
+        <path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"></path>
+      </svg>
+    </button>
+    <div class="hud-pill" id="hud-status">
+      <strong id="hud-stage">Stage 1</strong>
+      <span class="dot-sep">·</span>
+      <span id="hud-radius">120px</span>
+      <span class="dot-sep">·</span>
+      <span id="hud-progress">1 / 10</span>
+      <span class="dot-sep hidden" id="hud-timer-sep">·</span>
+      <span id="hud-timer" class="hud-timer hidden">10:00</span>
+      <span class="dot-sep">·</span>
+      <span id="hud-mode-tag">집중형</span>
+    </div>
+  </div>
+
+  <!-- Top-Right Small Settings Button (O5 -> O3, O4) -->
+  <div class="hud-right">
+    <button id="btn-fullscreen" class="icon-btn subtle" title="전체화면 전환 (F11)" aria-label="전체화면 전환">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="15 3 21 3 21 9"></polyline>
+        <polyline points="9 21 3 21 3 15"></polyline>
+        <line x1="21" y1="3" x2="14" y2="10"></line>
+        <line x1="3" y1="21" x2="10" y2="14"></line>
+      </svg>
+    </button>
+    <button id="btn-settings" class="icon-btn subtle" title="설정 (노출시간 Y, 증가량 Z, 제한시간)" aria-label="설정 열기">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3"></circle>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+      </svg>
+    </button>
+  </div>
+
+  <!-- Settings Popover (O3, O4, O5) -->
+  <aside id="settings-panel" class="settings-panel hidden" role="dialog" aria-label="트레이닝 설정">
+    <div class="settings-header">
+      <h2>설정</h2>
+      <button id="btn-close-settings" class="close-btn" aria-label="설정 닫기">&times;</button>
+    </div>
+
+    <div class="setting-group">
+      <label for="input-exposure">
+        점 노출 시간 <strong>Y</strong> (초)
+        <span class="setting-hint">사라지기 전에도 바로 답 입력 가능</span>
+      </label>
+      <div class="input-row">
+        <input type="number" id="input-exposure" min="0.1" max="60" step="0.1" value="10" />
+        <span class="unit">초</span>
+      </div>
+      <div class="chip-row" data-target="input-exposure">
+        <button type="button" class="chip" data-value="0.3">0.3초</button>
+        <button type="button" class="chip" data-value="0.5">0.5초</button>
+        <button type="button" class="chip" data-value="1">1초</button>
+        <button type="button" class="chip" data-value="3">3초</button>
+        <button type="button" class="chip" data-value="10">10초</button>
+      </div>
+    </div>
+
+    <div class="setting-group">
+      <label for="input-step-z">
+        스테이지 상승폭 <strong>Z</strong> (px)
+        <span class="setting-hint">승급 조건 달성 시 반지름 증가량</span>
+      </label>
+      <div class="input-row">
+        <input type="number" id="input-step-z" min="5" max="200" step="5" value="20" />
+        <span class="unit">px</span>
+      </div>
+      <div class="chip-row" data-target="input-step-z">
+        <button type="button" class="chip" data-value="10">10px</button>
+        <button type="button" class="chip" data-value="20">20px</button>
+        <button type="button" class="chip" data-value="30">30px</button>
+        <button type="button" class="chip" data-value="50">50px</button>
+      </div>
+    </div>
+
+    <div class="setting-group">
+      <label for="input-timed-min">
+        시간제한 모드 시간 (분)
+        <span class="setting-hint">9개 연속 정답 시 자동 다음 스테이지</span>
+      </label>
+      <div class="input-row">
+        <input type="number" id="input-timed-min" min="1" max="60" step="1" value="10" />
+        <span class="unit">분</span>
+      </div>
+      <div class="chip-row" data-target="input-timed-min">
+        <button type="button" class="chip" data-value="3">3분</button>
+        <button type="button" class="chip" data-value="5">5분</button>
+        <button type="button" class="chip" data-value="10">10분</button>
+        <button type="button" class="chip" data-value="15">15분</button>
+      </div>
+    </div>
+
+    <div class="setting-group">
+      <label>문제 출제 유형 (M2)</label>
+      <div class="segmented" id="settings-mode-group">
+        <button type="button" class="seg-btn" data-mode="mixed">혼합</button>
+        <button type="button" class="seg-btn" data-mode="cluster">경계 집중</button>
+        <button type="button" class="seg-btn" data-mode="circle">원주 분산</button>
+      </div>
+    </div>
+
+    <div class="setting-group">
+      <label>점 크기</label>
+      <div class="segmented" id="settings-dotsize-group">
+        <button type="button" class="seg-btn" data-dotsize="6">작게</button>
+        <button type="button" class="seg-btn" data-dotsize="8">보통</button>
+        <button type="button" class="seg-btn" data-dotsize="11">크게</button>
+      </div>
+    </div>
+
+    <div class="setting-group toggle-row">
+      <label for="toggle-guide">
+        경계 가이드 표시 (연습용)
+        <span class="setting-hint">기본 꺼짐 (M2)</span>
+      </label>
+      <input type="checkbox" id="toggle-guide" />
+    </div>
+  </aside>
+
+  <!-- Bottom Answer Pad (M3: keyboard 1~9 + clickable buttons) -->
+  <div id="answer-bar" class="answer-bar hidden" role="group" aria-label="점 개수 선택">
+    <div class="answer-buttons" id="answer-buttons">
+      <button type="button" class="num-btn" data-num="1">1</button>
+      <button type="button" class="num-btn" data-num="2">2</button>
+      <button type="button" class="num-btn" data-num="3">3</button>
+      <button type="button" class="num-btn" data-num="4">4</button>
+      <button type="button" class="num-btn" data-num="5">5</button>
+      <button type="button" class="num-btn" data-num="6">6</button>
+      <button type="button" class="num-btn" data-num="7">7</button>
+      <button type="button" class="num-btn" data-num="8">8</button>
+      <button type="button" class="num-btn" data-num="9">9</button>
+    </div>
+    <div class="answer-hint">중앙 점에 시선을 고정한 채 숫자키 <strong>1~9</strong> 또는 버튼을 누르세요</div>
+  </div>
+
+  <!-- Start Screen Overlay (O2 + O1 Quick Summary) -->
+  <section id="start-overlay" class="overlay">
+    <div class="card start-card">
+      <div class="brand-row">
+        <div class="brand-dot"></div>
+        <div>
+          <h1 class="title">FastReading</h1>
+          <p class="subtitle">중앙 점에 시선을 고정하고 주변 점의 개수(1~9)를 맞추며 독시야를 넓히세요</p>
+        </div>
+      </div>
+
+      <!-- Today's Quick Stats (O1) -->
+      <div class="today-strip" id="today-strip">
+        <div class="today-metric">
+          <span class="metric-label">오늘 성공 최고</span>
+          <strong class="metric-value" id="start-today-best">-</strong>
+        </div>
+        <div class="today-metric">
+          <span class="metric-label">독시야 증가</span>
+          <strong class="metric-value accent" id="start-today-gain">+0 px</strong>
+        </div>
+        <div class="today-metric">
+          <span class="metric-label">오늘 성공률</span>
+          <strong class="metric-value" id="start-today-rate">-</strong>
+        </div>
+        <button type="button" id="btn-open-stats" class="btn-outline-sm">통계표 보기</button>
+      </div>
+
+      <!-- Training Format Selector (10-Round vs Timed Mode) -->
+      <div class="section-block">
+        <span class="section-label">진행 방식</span>
+        <div class="format-cards" id="start-format-cards">
+          <button type="button" class="mode-card" data-format="round">
+            <strong>10회 라운드 모드</strong>
+            <span>10회 중 90% 이상 시 자동 다음 스테이지</span>
+          </button>
+          <button type="button" class="mode-card" data-format="timed">
+            <strong>시간제한 모드 (<em id="format-timed-label">10</em>분)</strong>
+            <span>9개 연속 정답 시 자동 다음 스테이지</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Mode Selector (M2: Cluster vs Circle vs Mixed) -->
+      <div class="section-block">
+        <span class="section-label">문제 유형</span>
+        <div class="mode-cards" id="start-mode-cards">
+          <button type="button" class="mode-card" data-mode="mixed">
+            <strong>혼합 (추천)</strong>
+            <span>집중형 + 분산형 랜덤 출제</span>
+          </button>
+          <button type="button" class="mode-card" data-mode="cluster">
+            <strong>경계 집중형</strong>
+            <span>정사각형 경계 한 곳에 몰림</span>
+          </button>
+          <button type="button" class="mode-card" data-mode="circle">
+            <strong>원주 분산형</strong>
+            <span>반지름 X 원주 위에 흩어짐</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Start Radius Selection (O2) -->
+      <div class="section-block">
+        <div class="section-label-row">
+          <span class="section-label">시작 반지름(X) 선택</span>
+          <span class="screen-limit-hint" id="screen-limit-hint"></span>
+        </div>
+
+        <div class="choice-grid" id="start-radius-choices">
+          <button type="button" class="choice-card" id="choice-last-100" data-choice="last100">
+            <span class="choice-badge">안정 시작</span>
+            <span class="choice-title">마지막 100% 성공 px</span>
+            <strong class="choice-value" id="val-last-100">120 px</strong>
+            <span class="choice-sub" id="sub-last-100">기록 없음 · 기본값</span>
+          </button>
+
+          <button type="button" class="choice-card" id="choice-last-attempt" data-choice="lastAttempt">
+            <span class="choice-badge">이어서 도전</span>
+            <span class="choice-title">마지막 시도 px</span>
+            <strong class="choice-value" id="val-last-attempt">120 px</strong>
+            <span class="choice-sub" id="sub-last-attempt">기록 없음 · 기본값</span>
+          </button>
+        </div>
+
+        <div class="custom-radius-row">
+          <label for="input-custom-x">직접 지정:</label>
+          <input type="number" id="input-custom-x" min="40" max="1200" step="10" value="120" />
+          <span class="unit">px</span>
+        </div>
+      </div>
+
+      <!-- Current Y / Z summary -->
+      <div class="params-summary">
+        <span>노출시간 <strong>Y = <em id="summary-y">10</em>초</strong></span>
+        <span class="dot-sep">·</span>
+        <span>상승폭 <strong>Z = +<em id="summary-z">20</em>px</strong></span>
+        <span class="dot-sep">·</span>
+        <button type="button" id="btn-start-settings" class="link-btn">우상단 ⚙️에서 변경</button>
+      </div>
+
+      <div class="action-row">
+        <button type="button" id="btn-start-game" class="btn-primary">
+          트레이닝 시작 <kbd>Space</kbd>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Timed Session Complete Modal -->
+  <section id="session-overlay" class="overlay hidden">
+    <div class="card round-card">
+      <div id="session-badge" class="result-badge success">시간제한 트레이닝 완료!</div>
+      <h2 id="session-title" class="round-title">10분 세션 결과</h2>
+      <p id="session-desc" class="round-desc"></p>
+
+      <div class="round-stats-grid">
+        <div class="round-stat">
+          <span class="metric-label">정답 / 시도</span>
+          <strong id="session-score">0 / 0</strong>
+        </div>
+        <div class="round-stat">
+          <span class="metric-label">성공률</span>
+          <strong id="session-rate">0%</strong>
+        </div>
+        <div class="round-stat">
+          <span class="metric-label">승급 스테이지</span>
+          <strong id="session-stages">0회</strong>
+        </div>
+      </div>
+
+      <div id="session-radius-transition" class="radius-transition">
+        <span id="session-start-x">120 px</span>
+        <span class="arrow">→</span>
+        <strong id="session-end-x">160 px</strong>
+      </div>
+
+      <div class="round-actions">
+        <button type="button" id="btn-session-restart" class="btn-primary">
+          같은 설정으로 다시 시작 <kbd>Enter</kbd>
+        </button>
+        <div class="secondary-actions">
+          <button type="button" id="btn-session-stats" class="btn-outline">통계표 보기</button>
+          <button type="button" id="btn-session-home" class="btn-outline">시작 화면</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Statistics Modal (O1 + Mode Tabs) -->
+  <section id="stats-overlay" class="overlay hidden">
+    <div class="card stats-card">
+      <div class="stats-header">
+        <div>
+          <h2>독시야 트레이닝 통계표</h2>
+          <p class="subtitle">모드별 성과와 독시야 반지름(px) 성장 기록</p>
+        </div>
+        <button id="btn-close-stats" class="close-btn" aria-label="통계 닫기">&times;</button>
+      </div>
+
+      <!-- Mode Filter Tabs -->
+      <div class="stats-filter-tabs" id="stats-mode-tabs" role="tablist" aria-label="모드별 통계 필터">
+        <button type="button" class="filter-tab active" data-filter="all" role="tab">전체</button>
+        <button type="button" class="filter-tab" data-filter="mixed" role="tab">혼합</button>
+        <button type="button" class="filter-tab" data-filter="cluster" role="tab">경계 집중</button>
+        <button type="button" class="filter-tab" data-filter="circle" role="tab">원주 분산</button>
+      </div>
+
+      <!-- KPI Cards -->
+      <div class="kpi-grid" id="stats-kpi-grid">
+        <div class="kpi-box">
+          <span class="metric-label">오늘 성공 최고 px</span>
+          <strong id="kpi-today-best">-</strong>
+          <span class="kpi-sub" id="kpi-today-gain">오늘 기준 변화 없음</span>
+        </div>
+        <div class="kpi-box">
+          <span class="metric-label">누적 독시야 증가</span>
+          <strong id="kpi-total-gain">+0 px</strong>
+          <span class="kpi-sub" id="kpi-first-to-best">첫 기록 대비</span>
+        </div>
+        <div class="kpi-box">
+          <span class="metric-label">오늘 성공률</span>
+          <strong id="kpi-today-rate">-</strong>
+          <span class="kpi-sub" id="kpi-today-trials">0 / 0 회</span>
+        </div>
+        <div class="kpi-box">
+          <span class="metric-label">마지막 100% 성공</span>
+          <strong id="kpi-last-100">-</strong>
+          <span class="kpi-sub" id="kpi-alltime-best">역대 최고 -</span>
+        </div>
+      </div>
+
+      <!-- Per-Dot-Count Accuracy (1~9) -->
+      <div class="stats-section">
+        <h3>점 개수별 정답률 (1~9개)</h3>
+        <div id="stats-count-grid" class="count-stats-grid"></div>
+      </div>
+
+      <!-- Growth Chart -->
+      <div class="stats-section">
+        <h3>독시야 반지름(px) 추이</h3>
+        <div id="stats-chart" class="stats-chart"></div>
+      </div>
+
+      <!-- Daily Summary Table -->
+      <div class="stats-section">
+        <h3>날짜별 통계</h3>
+        <div class="table-wrap">
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>날짜</th>
+                <th>세션/라운드</th>
+                <th>성공 최고 px</th>
+                <th>100% 최고 px</th>
+                <th>성공률</th>
+              </tr>
+            </thead>
+            <tbody id="daily-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Recent Records Table -->
+      <div class="stats-section">
+        <h3>최근 트레이닝 기록</h3>
+        <div class="table-wrap">
+          <table class="stats-table">
+            <thead>
+              <tr>
+                <th>시각</th>
+                <th>방식</th>
+                <th>유형</th>
+                <th>반지름(X)</th>
+                <th>결과</th>
+                <th>판정</th>
+              </tr>
+            </thead>
+            <tbody id="rounds-table-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="stats-footer">
+        <button type="button" id="btn-export-data" class="btn-outline-sm">기록 JSON 백업</button>
+        <button type="button" id="btn-reset-data" class="btn-danger-sm">기록 초기화</button>
+      </div>
+    </div>
+  </section>
+
+  <script src="js/storage.js"></script>
+  <script src="js/generator.js"></script>
+  <script src="js/stats.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
