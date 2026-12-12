@@ -63,6 +63,117 @@ html, body {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  z-index: 15;
+}
+
+/* Word Mode 4-Quadrant Choices around Center Fixation Dot */
+.word-quadrants {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  z-index: 10;
+}
+
+.word-quad-btn {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 112px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border);
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--fg);
+  font-size: 16.5px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(16, 24, 40, 0.06);
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+  animation: quadFadeIn 0.14s ease-out;
+}
+
+@keyframes quadFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 1st quadrant: top-right, 2nd: top-left, 3rd: bottom-left, 4th: bottom-right */
+.word-quad-btn.quad-1 {
+  transform: translate(58px, calc(-100% - 46px));
+}
+.word-quad-btn.quad-2 {
+  transform: translate(calc(-100% - 58px), calc(-100% - 46px));
+}
+.word-quad-btn.quad-3 {
+  transform: translate(calc(-100% - 58px), 46px);
+}
+.word-quad-btn.quad-4 {
+  transform: translate(58px, 46px);
+}
+
+.word-quad-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.word-quad-btn kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-family: inherit;
+}
+
+.word-quad-btn:hover kbd {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+.word-quad-btn.choice-correct {
+  background: var(--success-soft);
+  border-color: var(--success);
+  color: var(--success);
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.18);
+}
+
+.word-quad-btn.choice-correct kbd {
+  background: var(--success);
+  border-color: var(--success);
+  color: #ffffff;
+}
+
+.word-quad-btn.choice-wrong {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.16);
+}
+
+.word-quad-btn.choice-wrong kbd {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #ffffff;
+}
+
+.word-quad-btn.choice-dim {
+  opacity: 0.32;
 }
 
 .peripheral-dot {
@@ -117,6 +228,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
+  z-index: 20;
 }
 
 .center-dot {

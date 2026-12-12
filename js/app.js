@@ -88,6 +88,7 @@
     stage: document.getElementById("stage"),
     guideLayer: document.getElementById("guide-layer"),
     dotsLayer: document.getElementById("dots-layer"),
+    wordQuadrants: document.getElementById("word-quadrants"),
     comboAura: document.getElementById("combo-aura"),
     comboBadge: document.getElementById("combo-badge"),
     floatingScoreLayer: document.getElementById("floating-score-layer"),
@@ -349,6 +350,12 @@
     });
 
     dom.wordButtons.querySelectorAll(".word-choice-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        handleAnswer(Number(btn.dataset.choice));
+      });
+    });
+
+    dom.wordQuadrants.querySelectorAll(".word-quad-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         handleAnswer(Number(btn.dataset.choice));
       });
@@ -773,6 +780,7 @@
   function beginNextTrial(delayMs) {
     clearTrialTimers();
     clearDots();
+    hideWordQuadrants();
     clearFeedback();
 
     state.phase = "FIXATION";
@@ -781,6 +789,14 @@
     state.phaseTimer = setTimeout(() => {
       showStimulus();
     }, delayMs || 420);
+  }
+
+  function getWordExposureMs() {
+    // Word flash works best at 0.3~1.0s; default to 0.5s if user kept a long dot exposure (>1s)
+    if (state.settings.exposureY <= 1) {
+      return Math.max(100, Math.round(state.settings.exposureY * 1000));
+    }
+    return 500;
   }
 
   function showStimulus() {
@@ -795,6 +811,7 @@
     state.currentTrial = trial;
     state.trialShownAt = performance.now();
     state.phase = "STIMULUS";
+    hideWordQuadrants();
 
     if (trial.isCapped && !state.capNotified) {
       state.capNotified = true;
@@ -805,12 +822,20 @@
     updateHUD(trial.mode);
     renderStimulus(trial, null);
 
-    // M2 + O3: Hide stimulus after Y seconds
-    const exposureMs = Math.max(100, Math.round(state.settings.exposureY * 1000));
+    // M2 + O3: Hide stimulus after Y seconds (Word mode: crisp flash -> show 4-quadrant choices)
+    const exposureMs =
+      trial.mode === "word"
+        ? getWordExposureMs()
+        : Math.max(100, Math.round(state.settings.exposureY * 1000));
+
     state.exposureTimer = setTimeout(() => {
       if (state.phase === "STIMULUS") {
         clearDots();
         state.phase = "WAITING_ANSWER";
+        if (trial.mode === "word") {
+          state.trialShownAt = performance.now();
+          showWordQuadrants(trial);
+        }
       }
     }, exposureMs);
   }
@@ -839,9 +864,12 @@
     if (state.phase !== "STIMULUS" && state.phase !== "WAITING_ANSWER") return;
     if (!state.currentTrial) return;
 
+    const trial = state.currentTrial;
+    // In word mode, wait until the flash disappears and 4-quadrant choices appear
+    if (trial.mode === "word" && state.phase !== "WAITING_ANSWER") return;
+
     clearTrialTimers();
 
-    const trial = state.currentTrial;
     const responseMs = Math.max(1, Math.round(performance.now() - state.trialShownAt));
     let isCorrect = false;
     let actualForStats = null;
@@ -865,13 +893,15 @@
         ? `정답! "${trial.targetWord}"`
         : `오답 · 정답 "${trial.targetWord}"`;
 
-      // Highlight correct and wrong word buttons
-      dom.wordButtons.querySelectorAll(".word-choice-btn").forEach((btn) => {
+      // Highlight correct and wrong quadrant buttons around center fixation dot
+      dom.wordQuadrants.querySelectorAll(".word-quad-btn").forEach((btn) => {
         const idx = Number(btn.dataset.choice);
         if (idx === trial.correctIndex) {
           btn.classList.add("choice-correct");
         } else if (idx === Number(input) && !isCorrect) {
           btn.classList.add("choice-wrong");
+        } else {
+          btn.classList.add("choice-dim");
         }
       });
     } else {
@@ -1197,6 +1227,7 @@
   function finishTimedSession(endedEarly) {
     clearAllTimers();
     clearDots();
+    hideWordQuadrants();
     clearFeedback();
 
     const isSprint = state.activeFormat === "sprint";
@@ -1313,6 +1344,7 @@
   function returnToStartScreen() {
     clearAllTimers();
     clearDots();
+    hideWordQuadrants();
     clearFeedback();
     state.combo = 0;
     state.wasFever = false;
@@ -1332,28 +1364,43 @@
      Rendering Helpers
      ========================================================= */
 
+  function showWordQuadrants(trial) {
+    if (!trial || !trial.choices || !dom.wordQuadrants) return;
+    const btns = dom.wordQuadrants.querySelectorAll(".word-quad-btn");
+    btns.forEach((btn, i) => {
+      btn.classList.remove("choice-correct", "choice-wrong", "choice-dim");
+      const span = btn.querySelector("span");
+      if (span) {
+        span.textContent = trial.choices[i] || "-";
+      }
+    });
+    dom.wordQuadrants.classList.remove("hidden");
+  }
+
+  function hideWordQuadrants() {
+    if (!dom.wordQuadrants) return;
+    dom.wordQuadrants.classList.add("hidden");
+    dom.wordQuadrants.querySelectorAll(".word-quad-btn").forEach((btn) => {
+      btn.classList.remove("choice-correct", "choice-wrong", "choice-dim");
+    });
+  }
+
   function syncAnswerBarForMode(mode, trial) {
     const isDuel = mode === "duel";
     const isWord = mode === "word";
 
     dom.answerButtons.classList.toggle("hidden", isDuel || isWord);
     dom.duelButtons.classList.toggle("hidden", !isDuel);
-    dom.wordButtons.classList.toggle("hidden", !isWord);
+    // Word mode now uses 4-quadrant choices around the center fixation dot instead of bottom bar
+    dom.wordButtons.classList.add("hidden");
 
     if (isDuel) {
       dom.answerHint.innerHTML =
         "중앙 점에 시선을 고정한 채 <strong>← / →</strong> 방향키 (또는 A / D)를 누르세요";
     } else if (isWord) {
+      const flashSec = (getWordExposureMs() / 1000).toFixed(1).replace(/\.0$/, "");
       dom.answerHint.innerHTML =
-        "중앙 점에 시선을 고정한 채 주변에 뜬 단어를 <strong>1~4</strong> 키 또는 버튼으로 고르세요";
-      const btns = dom.wordButtons.querySelectorAll(".word-choice-btn");
-      btns.forEach((btn, i) => {
-        btn.classList.remove("choice-correct", "choice-wrong", "pressed");
-        const span = btn.querySelector("span");
-        if (span) {
-          span.textContent = trial && trial.choices ? trial.choices[i] || "-" : "-";
-        }
-      });
+        `단어 <strong>${flashSec}초</strong> 노출 후 중앙점 주변 <strong>1~4분면</strong> 보기가 뜹니다 (숫자키 <strong>1~4</strong>)`;
     } else if (mode === "decoy") {
       dom.answerHint.innerHTML =
         "파란 미끼 점은 무시하고 <strong>검은 점 개수(1~9)</strong>만 입력하세요";
