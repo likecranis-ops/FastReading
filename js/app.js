@@ -1,10 +1,12 @@
 (function (global) {
   "use strict";
 
-  const { Storage, Generator, Stats } = global.FastReading;
+  const { Storage, Generator, Stats, Sound, ChunkReader } = global.FastReading;
   const TRIALS_PER_ROUND = 10;
   const PASS_THRESHOLD = 90; // 90% (9/10)
   const TIMED_STREAK_TARGET = 9; // 9 consecutive correct -> stage up
+  const SPRINT_DURATION_SEC = 60; // 60s arcade speed attack
+  const SPRINT_STREAK_TARGET = 6; // 6 consecutive correct -> stage up in sprint
   const DEMOTE_WRONG_STREAK = 3; // 3 consecutive wrong -> demote stage
   const MIN_RADIUS = 40;
 
@@ -37,17 +39,20 @@
     statsModeFilter: "all", // all | mixed | cluster | circle
 
     // Active session state
-    activeFormat: "round", // "round" | "timed"
+    activeFormat: "round", // "round" | "timed" | "sprint"
     stageNumber: 1,
     sessionStartRadiusX: Storage.DEFAULT_RADIUS,
     currentRadiusX: Storage.DEFAULT_RADIUS,
     wrongStreak: 0,
+    combo: 0,
+    maxCombo: 0,
+    wasFever: false,
 
     // Round mode counters
     trialIndex: 0,
     trials: [],
 
-    // Timed mode counters
+    // Timed & Sprint mode counters
     streak: 0,
     timedCorrect: 0,
     timedTotal: 0,
@@ -58,12 +63,19 @@
     timedCountStats: createEmptyCountStats(),
     timedEndAt: 0,
     timedTimerInterval: null,
+    lastTickSec: -1,
+
+    // Sprint arcade score
+    sprintScore: 0,
+    sprintBestBefore: 0,
+    sprintNewBestAnnounced: false,
 
     // Current trial
     currentTrial: null,
     trialShownAt: 0,
     exposureTimer: null,
     phaseTimer: null,
+    feedbackNextAction: null,
     capNotified: false,
 
     // UI modal flags
@@ -76,6 +88,9 @@
     stage: document.getElementById("stage"),
     guideLayer: document.getElementById("guide-layer"),
     dotsLayer: document.getElementById("dots-layer"),
+    comboAura: document.getElementById("combo-aura"),
+    comboBadge: document.getElementById("combo-badge"),
+    floatingScoreLayer: document.getElementById("floating-score-layer"),
     feedbackRing: document.getElementById("feedback-ring"),
     feedbackLabel: document.getElementById("feedback-label"),
     toastContainer: document.getElementById("toast-container"),
@@ -86,6 +101,8 @@
     hudProgress: document.getElementById("hud-progress"),
     hudTimerSep: document.getElementById("hud-timer-sep"),
     hudTimer: document.getElementById("hud-timer"),
+    hudScoreSep: document.getElementById("hud-score-sep"),
+    hudScore: document.getElementById("hud-score"),
     hudModeTag: document.getElementById("hud-mode-tag"),
 
     btnHome: document.getElementById("btn-home"),
@@ -95,23 +112,33 @@
     settingsPanel: document.getElementById("settings-panel"),
 
     inputExposure: document.getElementById("input-exposure"),
+    inputReviewSec: document.getElementById("input-review-sec"),
     inputStepZ: document.getElementById("input-step-z"),
     inputTimedMin: document.getElementById("input-timed-min"),
     settingsModeGroup: document.getElementById("settings-mode-group"),
     settingsDotSizeGroup: document.getElementById("settings-dotsize-group"),
+    toggleSound: document.getElementById("toggle-sound"),
     toggleGuide: document.getElementById("toggle-guide"),
 
     answerBar: document.getElementById("answer-bar"),
     answerButtons: document.getElementById("answer-buttons"),
+    duelButtons: document.getElementById("duel-buttons"),
+    wordButtons: document.getElementById("word-buttons"),
+    answerHint: document.getElementById("answer-hint"),
 
     startOverlay: document.getElementById("start-overlay"),
     startTodayBest: document.getElementById("start-today-best"),
     startTodayGain: document.getElementById("start-today-gain"),
     startTodayRate: document.getElementById("start-today-rate"),
+    streakFire: document.getElementById("streak-fire"),
+    streakTitle: document.getElementById("streak-title"),
+    streakSub: document.getElementById("streak-sub"),
+    streakDays: document.getElementById("streak-days"),
     screenLimitHint: document.getElementById("screen-limit-hint"),
 
     startFormatCards: document.getElementById("start-format-cards"),
     formatTimedLabel: document.getElementById("format-timed-label"),
+    formatSprintBest: document.getElementById("format-sprint-best"),
     startModeCards: document.getElementById("start-mode-cards"),
 
     choiceLast100: document.getElementById("choice-last-100"),
@@ -126,12 +153,16 @@
     summaryZ: document.getElementById("summary-z"),
     btnStartSettings: document.getElementById("btn-start-settings"),
     btnStartGame: document.getElementById("btn-start-game"),
+    btnOpenChunk: document.getElementById("btn-open-chunk"),
     btnOpenStats: document.getElementById("btn-open-stats"),
 
     sessionOverlay: document.getElementById("session-overlay"),
     sessionBadge: document.getElementById("session-badge"),
     sessionTitle: document.getElementById("session-title"),
     sessionDesc: document.getElementById("session-desc"),
+    sessionStat1Label: document.getElementById("session-stat1-label"),
+    sessionStat2Label: document.getElementById("session-stat2-label"),
+    sessionStat3Label: document.getElementById("session-stat3-label"),
     sessionScore: document.getElementById("session-score"),
     sessionRate: document.getElementById("session-rate"),
     sessionStages: document.getElementById("session-stages"),
@@ -154,6 +185,14 @@
 
   function init() {
     state.selectedStartChoice = state.settings.preferredStart || "lastAttempt";
+    if (ChunkReader) {
+      ChunkReader.init({
+        onExit: returnToStartScreen,
+        onRecordSaved: (updatedRounds) => {
+          state.rounds = updatedRounds;
+        },
+      });
+    }
     syncSettingsUI();
     refreshStartScreen();
     bindEvents();
@@ -190,6 +229,11 @@
       saveAndSyncSettings();
     });
 
+    dom.inputReviewSec.addEventListener("change", () => {
+      state.settings.reviewSec = Storage.clampNumber(dom.inputReviewSec.value, 0, 5, 1.5);
+      saveAndSyncSettings();
+    });
+
     dom.inputStepZ.addEventListener("change", () => {
       state.settings.stepZ = Storage.clampNumber(dom.inputStepZ.value, 5, 200, 20);
       saveAndSyncSettings();
@@ -208,6 +252,8 @@
           const val = Number(chip.dataset.value);
           if (targetId === "input-exposure") {
             state.settings.exposureY = val;
+          } else if (targetId === "input-review-sec") {
+            state.settings.reviewSec = val;
           } else if (targetId === "input-step-z") {
             state.settings.stepZ = val;
           } else if (targetId === "input-timed-min") {
@@ -234,6 +280,13 @@
         saveAndSyncSettings();
         updateScreenLimitHint();
       });
+    });
+
+    // Sound toggle
+    dom.toggleSound.addEventListener("change", () => {
+      state.settings.soundEnabled = dom.toggleSound.checked;
+      saveAndSyncSettings();
+      if (state.settings.soundEnabled) playSfx("playCorrect", 1, false);
     });
 
     // Guide toggle
@@ -269,17 +322,35 @@
 
     // Start / Navigation buttons
     dom.btnStartGame.addEventListener("click", startFromStartScreen);
+    if (dom.btnOpenChunk && ChunkReader) {
+      dom.btnOpenChunk.addEventListener("click", () => {
+        toggleSettings(false);
+        ChunkReader.openSetupModal();
+      });
+    }
     dom.btnHome.addEventListener("click", exitTrainingToStart);
     dom.btnSessionHome.addEventListener("click", returnToStartScreen);
     dom.btnSessionRestart.addEventListener("click", () => {
       startSession(state.sessionStartRadiusX);
     });
 
-    // Answer pad buttons (M3)
+    // Answer pad buttons (M3: 1~9, Duel, Word 1~4)
     dom.answerButtons.querySelectorAll(".num-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         const num = Number(btn.dataset.num);
         handleAnswer(num);
+      });
+    });
+
+    dom.duelButtons.querySelectorAll(".duel-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        handleAnswer(btn.dataset.side);
+      });
+    });
+
+    dom.wordButtons.querySelectorAll(".word-choice-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        handleAnswer(Number(btn.dataset.choice));
       });
     });
 
@@ -350,16 +421,21 @@
   function syncSettingsUI() {
     const s = state.settings;
     dom.inputExposure.value = s.exposureY;
+    dom.inputReviewSec.value = s.reviewSec;
     dom.inputStepZ.value = s.stepZ;
     dom.inputTimedMin.value = s.timedMinutes;
     dom.summaryY.textContent = s.exposureY;
     dom.summaryZ.textContent = s.stepZ;
     dom.formatTimedLabel.textContent = s.timedMinutes;
+    dom.toggleSound.checked = Boolean(s.soundEnabled);
     dom.toggleGuide.checked = Boolean(s.showGuide);
 
     // Highlight active chips
     dom.settingsPanel.querySelectorAll('.chip-row[data-target="input-exposure"] .chip').forEach((c) => {
       c.classList.toggle("active", Number(c.dataset.value) === Number(s.exposureY));
+    });
+    dom.settingsPanel.querySelectorAll('.chip-row[data-target="input-review-sec"] .chip').forEach((c) => {
+      c.classList.toggle("active", Number(c.dataset.value) === Number(s.reviewSec));
     });
     dom.settingsPanel.querySelectorAll('.chip-row[data-target="input-step-z"] .chip').forEach((c) => {
       c.classList.toggle("active", Number(c.dataset.value) === Number(s.stepZ));
@@ -391,6 +467,14 @@
     const mode = state.settings.mode;
     const summary = Stats.computeSummary(state.rounds, mode);
     const candidates = Storage.getStartCandidates(state.rounds, mode);
+    const bestSprint = Storage.getBestScore(mode);
+
+    if (dom.formatSprintBest) {
+      dom.formatSprintBest.textContent =
+        bestSprint > 0
+          ? `최고 기록 ${bestSprint.toLocaleString()}점 · 경신 도전!`
+          : `콤보·속도 보너스 최고점 도전!`;
+    }
 
     // O1 quick strip (for currently selected mode)
     dom.startTodayBest.textContent =
@@ -398,6 +482,9 @@
     dom.startTodayGain.textContent = `+${summary.todayGainPx} px`;
     dom.startTodayRate.textContent =
       summary.todayRate !== null ? `${summary.todayRate}%` : "-";
+
+    // Attendance streak bar
+    renderAttendanceStreak();
 
     // O2 two start choices: last 100% px & last attempted px
     const last100Val = candidates.last100Px !== null ? candidates.last100Px : candidates.defaultRadius;
@@ -413,7 +500,9 @@
     dom.valLastAttempt.textContent = `${lastAttemptVal} px`;
     if (candidates.lastAttemptRecord) {
       const r = candidates.lastAttemptRecord;
-      if (r.format === "timed") {
+      if (r.format === "sprint") {
+        dom.subLastAttempt.textContent = `${r.dateKey} · 60초 어택 (${(r.score || 0).toLocaleString()}점)`;
+      } else if (r.format === "timed") {
         dom.subLastAttempt.textContent = `${r.dateKey} · 시간제 (${r.rate}%)`;
       } else {
         dom.subLastAttempt.textContent = r.passed
@@ -425,6 +514,40 @@
     }
 
     selectStartChoice(state.selectedStartChoice, true);
+  }
+
+  function renderAttendanceStreak() {
+    if (!dom.streakTitle || !dom.streakDays) return;
+    const info = Stats.computeAttendanceStreak(state.rounds);
+
+    dom.streakFire.classList.toggle("inactive", info.currentStreak === 0);
+    dom.streakTitle.textContent =
+      info.currentStreak > 0 ? `${info.currentStreak}일 연속 출석 중` : "출석 스트릭 시작 전";
+
+    if (info.todayDone) {
+      dom.streakSub.textContent = `오늘 출석 완료! · 최장 ${info.bestStreak}일 · 누적 ${info.totalDays}일`;
+    } else if (info.currentStreak > 0) {
+      dom.streakSub.textContent = `오늘 1판 완료하면 ${info.currentStreak + 1}일 연속! · 최장 ${info.bestStreak}일`;
+    } else {
+      dom.streakSub.textContent =
+        info.bestStreak > 0
+          ? `오늘 1판으로 다시 시작! (역대 최장 ${info.bestStreak}일)`
+          : "오늘 첫 트레이닝을 완료하고 연속 출석을 쌓아보세요";
+    }
+
+    dom.streakDays.innerHTML = info.last7Days
+      .map((d) => {
+        const cls = ["streak-day"];
+        if (d.done) cls.push("done");
+        if (d.isToday) cls.push("today");
+        return `
+          <div class="${cls.join(" ")}" title="${d.dateKey}${d.done ? " 출석 완료" : ""}">
+            <span class="streak-dot">${d.done ? "✓" : ""}</span>
+            <span class="streak-day-label">${d.dayLabel}</span>
+          </div>
+        `;
+      })
+      .join("");
   }
 
   function selectStartChoice(choice, silent) {
@@ -487,7 +610,56 @@
   }
 
   /* =========================================================
-     Game Loop (10-Round Auto-Advance & Timed 9-Streak Mode)
+     Sound & Combo / Floating Score Helpers
+     ========================================================= */
+
+  function playSfx(methodName, ...args) {
+    if (!state.settings.soundEnabled || !Sound || typeof Sound[methodName] !== "function") return;
+    try {
+      Sound[methodName](...args);
+    } catch {
+      // Ignore audio policy errors
+    }
+  }
+
+  function updateComboUI() {
+    const c = state.combo;
+    const isSprint = state.activeFormat === "sprint";
+
+    if (c < 2) {
+      dom.comboAura.className = "combo-aura";
+      dom.comboBadge.className = "combo-badge";
+      dom.comboBadge.textContent = "";
+      return;
+    }
+
+    if (c >= 8) {
+      dom.comboAura.className = "combo-aura combo-fever";
+      dom.comboBadge.className = "combo-badge show fever";
+      dom.comboBadge.textContent = isSprint ? `⚡ FEVER ${c} · x4` : `⚡ FEVER ${c} COMBO!`;
+    } else if (c >= 5) {
+      dom.comboAura.className = "combo-aura combo-hot";
+      dom.comboBadge.className = "combo-badge show hot";
+      dom.comboBadge.textContent = isSprint ? `🔥 ${c} COMBO · x3` : `🔥 ${c} COMBO`;
+    } else {
+      dom.comboAura.className = "combo-aura combo-warm";
+      dom.comboBadge.className = "combo-badge show";
+      dom.comboBadge.textContent = isSprint ? `🔥 ${c} COMBO · x2` : `🔥 ${c} COMBO`;
+    }
+  }
+
+  function spawnFloatingScore(text, tier) {
+    const el = document.createElement("div");
+    el.className = `floating-score ${tier || ""}`;
+    el.textContent = text;
+    dom.floatingScoreLayer.appendChild(el);
+    setTimeout(() => {
+      el.remove();
+    }, 880);
+  }
+
+  /* =========================================================
+     Game Loop (10-Round, Timed 9-Streak, & 60s Speed Attack)
      ========================================================= */
 
   function startFromStartScreen() {
@@ -505,13 +677,16 @@
     state.sessionStartRadiusX = startRadiusX;
     state.currentRadiusX = startRadiusX;
     state.wrongStreak = 0;
+    state.combo = 0;
+    state.maxCombo = 0;
+    state.wasFever = false;
     state.capNotified = false;
 
     // Reset round counters
     state.trialIndex = 0;
     state.trials = [];
 
-    // Reset timed counters
+    // Reset timed & sprint counters
     state.streak = 0;
     state.timedCorrect = 0;
     state.timedTotal = 0;
@@ -520,6 +695,12 @@
     state.timedDemotedCount = 0;
     state.timedBestClearedPx = null;
     state.timedCountStats = createEmptyCountStats();
+    state.lastTickSec = -1;
+
+    // Reset sprint arcade score
+    state.sprintScore = 0;
+    state.sprintBestBefore = Storage.getBestScore(state.settings.mode);
+    state.sprintNewBestAnnounced = false;
 
     dom.startOverlay.classList.add("hidden");
     dom.sessionOverlay.classList.add("hidden");
@@ -527,10 +708,27 @@
     dom.answerBar.classList.remove("hidden");
 
     const isTimed = state.activeFormat === "timed";
-    dom.hudTimerSep.classList.toggle("hidden", !isTimed);
-    dom.hudTimer.classList.toggle("hidden", !isTimed);
+    const isSprint = state.activeFormat === "sprint";
+    const hasTimer = isTimed || isSprint;
 
-    if (isTimed) {
+    dom.hudTimerSep.classList.toggle("hidden", !hasTimer);
+    dom.hudTimer.classList.toggle("hidden", !hasTimer);
+    dom.hudScoreSep.classList.toggle("hidden", !isSprint);
+    dom.hudScore.classList.toggle("hidden", !isSprint);
+
+    syncAnswerBarForMode(state.settings.mode);
+    updateComboUI();
+
+    if (isSprint) {
+      state.timedEndAt = Date.now() + SPRINT_DURATION_SEC * 1000;
+      updateTimedClock();
+      state.timedTimerInterval = setInterval(updateTimedClock, 150);
+      const bestTxt =
+        state.sprintBestBefore > 0
+          ? `최고 ${state.sprintBestBefore.toLocaleString()}점 돌파 도전!`
+          : `빠르게 맞혀 콤보·피버 점수를 쌓으세요!`;
+      showToast(`⚡ 60초 스피드 어택 · ${startRadiusX}px`, bestTxt, "fever", 1150);
+    } else if (isTimed) {
       const durationMs = state.settings.timedMinutes * 60 * 1000;
       state.timedEndAt = Date.now() + durationMs;
       updateTimedClock();
@@ -551,7 +749,7 @@
     }
 
     renderGuideLayer();
-    beginNextTrial(1250);
+    beginNextTrial(1200);
   }
 
   function updateTimedClock() {
@@ -560,7 +758,12 @@
     const min = Math.floor(totalSec / 60);
     const sec = totalSec % 60;
     dom.hudTimer.textContent = `${String(min).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
-    dom.hudTimer.classList.toggle("low", totalSec <= 30);
+    dom.hudTimer.classList.toggle("low", totalSec <= (state.activeFormat === "sprint" ? 10 : 30));
+
+    if (state.activeFormat === "sprint" && totalSec > 0 && totalSec <= 5 && totalSec !== state.lastTickSec) {
+      state.lastTickSec = totalSec;
+      playSfx("playTick");
+    }
 
     if (remainingMs <= 0) {
       finishTimedSession(false);
@@ -598,10 +801,11 @@
       showToast("화면 최대 권장 반지름 도달", "F11 전체화면으로 더 넓게 연습하세요", "info", 2400);
     }
 
+    syncAnswerBarForMode(trial.mode, trial);
     updateHUD(trial.mode);
-    renderDots(trial.dots, state.settings.dotSize);
+    renderStimulus(trial, null);
 
-    // M2 + O3: Hide dots after Y seconds
+    // M2 + O3: Hide stimulus after Y seconds
     const exposureMs = Math.max(100, Math.round(state.settings.exposureY * 1000));
     state.exposureTimer = setTimeout(() => {
       if (state.phase === "STIMULUS") {
@@ -611,31 +815,143 @@
     }, exposureMs);
   }
 
-  function handleAnswer(num) {
+  function getReviewDurationMs(isCorrect) {
+    if (state.activeFormat === "sprint") {
+      return isCorrect ? 360 : 850;
+    }
+    const baseMs = Math.round((state.settings.reviewSec ?? 1.5) * 1000);
+    if (baseMs <= 0) {
+      return isCorrect ? 360 : 620;
+    }
+    return isCorrect ? baseMs : baseMs + 500;
+  }
+
+  function scheduleFeedbackNext(delayMs, action) {
+    state.feedbackNextAction = action;
+    state.phaseTimer = setTimeout(() => {
+      const fn = state.feedbackNextAction;
+      state.feedbackNextAction = null;
+      if (fn) fn();
+    }, delayMs);
+  }
+
+  function handleAnswer(input) {
     if (state.phase !== "STIMULUS" && state.phase !== "WAITING_ANSWER") return;
     if (!state.currentTrial) return;
 
     clearTrialTimers();
-    clearDots();
 
+    const trial = state.currentTrial;
     const responseMs = Math.max(1, Math.round(performance.now() - state.trialShownAt));
-    const actual = state.currentTrial.count;
-    const isCorrect = num === actual;
+    let isCorrect = false;
+    let actualForStats = null;
+    let feedbackText = "";
 
-    // Brief visual press feedback on number button
-    const btn = dom.answerButtons.querySelector(`.num-btn[data-num="${num}"]`);
-    if (btn) {
-      btn.classList.add("pressed");
-      setTimeout(() => btn.classList.remove("pressed"), 140);
+    if (trial.mode === "duel") {
+      isCorrect = input === trial.answerSide;
+      const winLabel = trial.answerSide === "left" ? "왼쪽" : "오른쪽";
+      feedbackText = isCorrect
+        ? `정답! (${trial.leftCount} vs ${trial.rightCount})`
+        : `오답 · ${winLabel} 많음 (${trial.leftCount} vs ${trial.rightCount})`;
+
+      const btn = dom.duelButtons.querySelector(`.duel-btn[data-side="${input}"]`);
+      if (btn) {
+        btn.classList.add("pressed");
+        setTimeout(() => btn.classList.remove("pressed"), 140);
+      }
+    } else if (trial.mode === "word") {
+      isCorrect = Number(input) === trial.correctIndex;
+      feedbackText = isCorrect
+        ? `정답! "${trial.targetWord}"`
+        : `오답 · 정답 "${trial.targetWord}"`;
+
+      // Highlight correct and wrong word buttons
+      dom.wordButtons.querySelectorAll(".word-choice-btn").forEach((btn) => {
+        const idx = Number(btn.dataset.choice);
+        if (idx === trial.correctIndex) {
+          btn.classList.add("choice-correct");
+        } else if (idx === Number(input) && !isCorrect) {
+          btn.classList.add("choice-wrong");
+        }
+      });
+    } else {
+      actualForStats = trial.count;
+      isCorrect = Number(input) === trial.count;
+      if (trial.mode === "decoy") {
+        feedbackText = isCorrect
+          ? `정답! (검은 점 ${trial.count}개)`
+          : `오답 · 검은 점 ${trial.count}개 (입력 ${input})`;
+      } else {
+        feedbackText = isCorrect
+          ? `정답! (${trial.count}개)`
+          : `오답 · 정답 ${trial.count}개 (입력 ${input})`;
+      }
+
+      const btn = dom.answerButtons.querySelector(`.num-btn[data-num="${input}"]`);
+      if (btn) {
+        btn.classList.add("pressed");
+        setTimeout(() => btn.classList.remove("pressed"), 140);
+      }
     }
 
-    state.phase = "FEEDBACK";
-    showFeedback(isCorrect, actual);
+    // Update combo & play sound
+    if (isCorrect) {
+      state.combo++;
+      if (state.combo > state.maxCombo) state.maxCombo = state.combo;
+      const isBlitz = responseMs <= 900;
+      const isFast = responseMs <= 1600;
 
-    if (state.activeFormat === "timed") {
-      handleTimedAnswer(isCorrect, actual, responseMs);
+      if (state.combo === 8 && !state.wasFever) {
+        state.wasFever = true;
+        playSfx("playFever");
+      } else {
+        playSfx("playCorrect", state.combo, isFast);
+      }
+
+      // Award sprint points & floating feedback
+      if (state.activeFormat === "sprint") {
+        const speedBonus = isBlitz ? 100 : isFast ? 50 : 0;
+        const mult = state.combo >= 8 ? 4 : state.combo >= 5 ? 3 : state.combo >= 2 ? 2 : 1;
+        const gained = (100 + speedBonus) * mult;
+        state.sprintScore += gained;
+
+        const tag = state.combo >= 8 ? "FEVER!" : isBlitz ? "BLITZ!" : isFast ? "FAST!" : "";
+        const tier = state.combo >= 8 ? "fever" : isFast ? "fast" : "";
+        spawnFloatingScore(`+${gained}${tag ? " " + tag : ""}`, tier);
+
+        if (
+          state.sprintBestBefore > 0 &&
+          state.sprintScore > state.sprintBestBefore &&
+          !state.sprintNewBestAnnounced
+        ) {
+          state.sprintNewBestAnnounced = true;
+          playSfx("playNewBest");
+          showToast("🏆 NEW BEST!", `최고 기록 ${state.sprintScore.toLocaleString()}점 돌파!`, "new-best", 1300);
+        }
+      } else if (isBlitz && state.combo >= 3) {
+        spawnFloatingScore(`⚡ ${state.combo} COMBO!`, state.combo >= 8 ? "fever" : "fast");
+      }
     } else {
-      handleRoundAnswer(isCorrect, actual, num, responseMs);
+      state.combo = 0;
+      state.wasFever = false;
+      playSfx("playWrong");
+    }
+
+    updateComboUI();
+
+    state.phase = "FEEDBACK";
+    const showReview = state.activeFormat === "sprint" || (state.settings.reviewSec ?? 1.5) > 0;
+    if (showReview) {
+      renderStimulus(trial, isCorrect ? "reveal-correct" : "reveal-wrong");
+    } else {
+      clearDots();
+    }
+    showFeedback(isCorrect, feedbackText);
+
+    if (state.activeFormat === "timed" || state.activeFormat === "sprint") {
+      handleTimedAnswer(isCorrect, actualForStats, responseMs);
+    } else {
+      handleRoundAnswer(isCorrect, actualForStats, input, responseMs);
     }
   }
 
@@ -657,22 +973,23 @@
       state.wrongStreak++;
     }
 
+    const delay = getReviewDurationMs(isCorrect);
+
     // 3 consecutive wrong answers -> immediate demotion
     if (state.wrongStreak >= DEMOTE_WRONG_STREAK) {
-      state.phaseTimer = setTimeout(() => {
+      scheduleFeedbackNext(delay, () => {
         demoteRoundAndContinue();
-      }, 450);
+      });
       return;
     }
 
-    const delay = isCorrect ? 360 : 620;
-    state.phaseTimer = setTimeout(() => {
+    scheduleFeedbackNext(delay, () => {
       if (state.trialIndex >= TRIALS_PER_ROUND) {
         completeRoundAndAutoAdvance();
       } else {
         beginNextTrial();
       }
-    }, delay);
+    });
   }
 
   function demoteRoundAndContinue() {
@@ -716,6 +1033,7 @@
     state.currentRadiusX = nextRadiusX;
     renderGuideLayer();
 
+    playSfx("playDemote");
     showToast(
       `Stage ${state.stageNumber} · ${nextRadiusX}px 강등`,
       diff > 0 ? `3연속 오답 · -${diff}px` : `3연속 오답 · 최소 반지름 유지`,
@@ -770,6 +1088,7 @@
       state.stageNumber++;
       state.currentRadiusX = nextRadiusX;
       renderGuideLayer();
+      playSfx("playStageUp");
       showToast(
         `Stage ${state.stageNumber} · ${nextRadiusX}px`,
         `${correct}/${total} (${rate}%) 성공 · +${state.settings.stepZ}px`,
@@ -789,21 +1108,24 @@
   }
 
   function handleTimedAnswer(isCorrect, actual, responseMs) {
+    const isSprint = state.activeFormat === "sprint";
+    const streakTarget = isSprint ? SPRINT_STREAK_TARGET : TIMED_STREAK_TARGET;
+
     state.timedTotal++;
     state.timedResponseSumMs += responseMs;
-    if (state.timedCountStats[actual]) {
+    if (actual && state.timedCountStats[actual]) {
       state.timedCountStats[actual].total++;
       if (isCorrect) state.timedCountStats[actual].correct++;
     }
 
-    let transitionDelay = 0;
+    let pendingStageEvent = null;
     if (isCorrect) {
       state.timedCorrect++;
       state.streak++;
       state.wrongStreak = 0;
 
-      if (state.streak >= TIMED_STREAK_TARGET) {
-        // 9 consecutive correct -> automatic stage up!
+      if (state.streak >= streakTarget) {
+        // Streak target reached -> automatic stage up!
         const clearedPx = state.currentRadiusX;
         state.timedBestClearedPx =
           state.timedBestClearedPx === null
@@ -813,14 +1135,19 @@
         state.stageNumber++;
         state.streak = 0;
         state.currentRadiusX = clearedPx + state.settings.stepZ;
-        renderGuideLayer();
-        showToast(
-          `Stage ${state.stageNumber} · ${state.currentRadiusX}px`,
-          `${TIMED_STREAK_TARGET}연속 달성! +${state.settings.stepZ}px`,
-          "stage-up",
-          1200
-        );
-        transitionDelay = 1300;
+        if (isSprint) {
+          state.sprintScore += 250;
+        }
+        pendingStageEvent = {
+          title: `Stage ${state.stageNumber} · ${state.currentRadiusX}px`,
+          sub: isSprint
+            ? `${streakTarget}연속 승급! +${state.settings.stepZ}px · 보너스 +250점`
+            : `${streakTarget}연속 달성! +${state.settings.stepZ}px`,
+          variant: "stage-up",
+          sfx: "playStageUp",
+          duration: isSprint ? 900 : 1200,
+          nextDelay: isSprint ? 750 : 1300,
+        };
       }
     } else {
       state.streak = 0;
@@ -835,30 +1162,44 @@
         state.timedDemotedCount++;
         state.stageNumber = Math.max(1, state.stageNumber - 1);
         state.currentRadiusX = nextRadiusX;
-        renderGuideLayer();
-        showToast(
-          `Stage ${state.stageNumber} · ${nextRadiusX}px 강등`,
-          diff > 0 ? `3연속 오답 · -${diff}px` : `3연속 오답 · 최소 반지름 유지`,
-          "demote",
-          1250
-        );
-        transitionDelay = 1350;
+        pendingStageEvent = {
+          title: `Stage ${state.stageNumber} · ${nextRadiusX}px 강등`,
+          sub: diff > 0 ? `3연속 오답 · -${diff}px` : `3연속 오답 · 최소 반지름 유지`,
+          variant: "demote",
+          sfx: "playDemote",
+          duration: isSprint ? 900 : 1250,
+          nextDelay: isSprint ? 800 : 1350,
+        };
       }
     }
 
     updateHUD();
 
-    const delay = transitionDelay > 0 ? 400 : isCorrect ? 340 : 600;
-    state.phaseTimer = setTimeout(() => {
+    const delay = getReviewDurationMs(isCorrect);
+    scheduleFeedbackNext(delay, () => {
       if (state.phase === "SESSION_COMPLETE" || state.phase === "IDLE") return;
-      beginNextTrial(transitionDelay > 0 ? transitionDelay - 400 : 420);
-    }, delay);
+      if (pendingStageEvent) {
+        renderGuideLayer();
+        playSfx(pendingStageEvent.sfx);
+        showToast(
+          pendingStageEvent.title,
+          pendingStageEvent.sub,
+          pendingStageEvent.variant,
+          pendingStageEvent.duration
+        );
+        beginNextTrial(pendingStageEvent.nextDelay);
+      } else {
+        beginNextTrial(isSprint ? 240 : 420);
+      }
+    });
   }
 
   function finishTimedSession(endedEarly) {
     clearAllTimers();
     clearDots();
     clearFeedback();
+
+    const isSprint = state.activeFormat === "sprint";
 
     // Only save if at least 1 trial was answered
     let record = null;
@@ -867,11 +1208,12 @@
       const avgResponseMs = Math.round(state.timedResponseSumMs / state.timedTotal);
       const bestPassedPx =
         state.timedBestClearedPx !== null ? state.timedBestClearedPx : state.sessionStartRadiusX;
+      const isNewBest = isSprint ? Storage.saveBestScore(state.settings.mode, state.sprintScore) : false;
 
       record = {
         id: Date.now(),
-        format: "timed",
-        durationMin: state.settings.timedMinutes,
+        format: isSprint ? "sprint" : "timed",
+        durationMin: isSprint ? 1 : state.settings.timedMinutes,
         timestamp: new Date().toISOString(),
         dateKey: Storage.getLocalDateKey(),
         startRadiusX: state.sessionStartRadiusX,
@@ -890,6 +1232,9 @@
         exposureY: state.settings.exposureY,
         stepZ: state.settings.stepZ,
         countStats: state.timedCountStats,
+        score: isSprint ? state.sprintScore : undefined,
+        maxCombo: state.maxCombo,
+        isNewBest,
       };
       state.rounds = Storage.saveRound(record);
     }
@@ -899,11 +1244,13 @@
       return;
     }
 
+    playSfx(record?.isNewBest ? "playNewBest" : "playFinish");
     state.phase = "SESSION_COMPLETE";
     renderTimedSessionSummary(record);
   }
 
   function renderTimedSessionSummary(r) {
+    const isSprint = state.activeFormat === "sprint";
     const correct = r ? r.correct : 0;
     const total = r ? r.total : 0;
     const rate = r ? r.rate : 0;
@@ -911,18 +1258,40 @@
     const startX = state.sessionStartRadiusX;
     const endX = state.currentRadiusX;
 
-    dom.sessionBadge.className = stages > 0 ? "result-badge success" : "result-badge retry";
-    dom.sessionBadge.textContent =
-      stages > 0 ? `${stages}단계 승급 완료!` : `${state.settings.timedMinutes}분 세션 종료`;
-    dom.sessionTitle.textContent = `시간제한 트레이닝 완료`;
-    dom.sessionDesc.textContent =
-      stages > 0
-        ? `총 ${endX - startX}px 독시야가 넓어졌습니다. 수고하셨습니다!`
-        : `9개 연속 정답을 달성하면 다음 스테이지로 올라갑니다.`;
+    if (isSprint) {
+      const score = r ? r.score || 0 : 0;
+      const isNewBest = Boolean(r && r.isNewBest);
+      dom.sessionBadge.className = isNewBest ? "result-badge success" : "result-badge retry";
+      dom.sessionBadge.textContent = isNewBest ? "🏆 신기록 달성!" : "⚡ 60초 스피드 어택 완료!";
+      dom.sessionTitle.textContent = `${score.toLocaleString()}점`;
+      dom.sessionDesc.textContent = isNewBest
+        ? `최고 기록을 경신했습니다! (${correct}/${total} 정답 · 최고 ${state.maxCombo}콤보)`
+        : `최고 기록: ${Storage.getBestScore(state.settings.mode).toLocaleString()}점 · 다시 도전해보세요!`;
 
-    dom.sessionScore.textContent = `${correct} / ${total}`;
-    dom.sessionRate.textContent = `${rate}%`;
-    dom.sessionStages.textContent = `${stages}회`;
+      dom.sessionStat1Label.textContent = "정답 / 시도";
+      dom.sessionStat2Label.textContent = "정확도";
+      dom.sessionStat3Label.textContent = "최고 콤보";
+      dom.sessionScore.textContent = `${correct} / ${total}`;
+      dom.sessionRate.textContent = `${rate}%`;
+      dom.sessionStages.textContent = `${state.maxCombo}연속`;
+    } else {
+      dom.sessionBadge.className = stages > 0 ? "result-badge success" : "result-badge retry";
+      dom.sessionBadge.textContent =
+        stages > 0 ? `${stages}단계 승급 완료!` : `${state.settings.timedMinutes}분 세션 종료`;
+      dom.sessionTitle.textContent = `시간제한 트레이닝 완료`;
+      dom.sessionDesc.textContent =
+        stages > 0
+          ? `총 ${endX - startX}px 독시야가 넓어졌습니다. 수고하셨습니다!`
+          : `9개 연속 정답을 달성하면 다음 스테이지로 올라갑니다.`;
+
+      dom.sessionStat1Label.textContent = "정답 / 시도";
+      dom.sessionStat2Label.textContent = "성공률";
+      dom.sessionStat3Label.textContent = "승급 스테이지";
+      dom.sessionScore.textContent = `${correct} / ${total}`;
+      dom.sessionRate.textContent = `${rate}%`;
+      dom.sessionStages.textContent = `${stages}회`;
+    }
+
     dom.sessionStartX.textContent = `${startX} px`;
     dom.sessionEndX.textContent = `${endX} px`;
 
@@ -930,7 +1299,11 @@
   }
 
   function exitTrainingToStart() {
-    if (state.activeFormat === "timed" && state.phase !== "IDLE" && state.phase !== "SESSION_COMPLETE") {
+    if (
+      (state.activeFormat === "timed" || state.activeFormat === "sprint") &&
+      state.phase !== "IDLE" &&
+      state.phase !== "SESSION_COMPLETE"
+    ) {
       finishTimedSession(true);
       return;
     }
@@ -941,6 +1314,9 @@
     clearAllTimers();
     clearDots();
     clearFeedback();
+    state.combo = 0;
+    state.wasFever = false;
+    updateComboUI();
     state.phase = "IDLE";
 
     dom.hudLeft.classList.add("hidden");
@@ -956,17 +1332,162 @@
      Rendering Helpers
      ========================================================= */
 
-  function renderDots(dots, dotSize) {
-    const frag = document.createDocumentFragment();
-    for (const pt of dots) {
+  function syncAnswerBarForMode(mode, trial) {
+    const isDuel = mode === "duel";
+    const isWord = mode === "word";
+
+    dom.answerButtons.classList.toggle("hidden", isDuel || isWord);
+    dom.duelButtons.classList.toggle("hidden", !isDuel);
+    dom.wordButtons.classList.toggle("hidden", !isWord);
+
+    if (isDuel) {
+      dom.answerHint.innerHTML =
+        "중앙 점에 시선을 고정한 채 <strong>← / →</strong> 방향키 (또는 A / D)를 누르세요";
+    } else if (isWord) {
+      dom.answerHint.innerHTML =
+        "중앙 점에 시선을 고정한 채 주변에 뜬 단어를 <strong>1~4</strong> 키 또는 버튼으로 고르세요";
+      const btns = dom.wordButtons.querySelectorAll(".word-choice-btn");
+      btns.forEach((btn, i) => {
+        btn.classList.remove("choice-correct", "choice-wrong", "pressed");
+        const span = btn.querySelector("span");
+        if (span) {
+          span.textContent = trial && trial.choices ? trial.choices[i] || "-" : "-";
+        }
+      });
+    } else if (mode === "decoy") {
+      dom.answerHint.innerHTML =
+        "파란 미끼 점은 무시하고 <strong>검은 점 개수(1~9)</strong>만 입력하세요";
+    } else {
+      dom.answerHint.innerHTML =
+        "중앙 점에 시선을 고정한 채 숫자키 <strong>1~9</strong> 또는 버튼을 누르세요";
+    }
+  }
+
+  function renderStimulus(trial, revealClass) {
+    if (!trial) return;
+
+    if (trial.mode === "decoy") {
+      const frag = document.createDocumentFragment();
+      const dotSize = state.settings.dotSize;
+
+      // Render blue decoy dots first (faded during reveal so target dots stand out)
+      for (const pt of trial.decoyDots) {
+        const el = document.createElement("div");
+        el.className = revealClass
+          ? "peripheral-dot decoy-dot decoy-faded"
+          : "peripheral-dot decoy-dot";
+        el.style.width = `${dotSize}px`;
+        el.style.height = `${dotSize}px`;
+        el.style.left = `${pt.x}px`;
+        el.style.top = `${pt.y}px`;
+        frag.appendChild(el);
+      }
+
+      // Render black target dots (numbered & highlighted during reveal)
+      const orderedTargets = revealClass
+        ? [...trial.targetDots].sort((a, b) => a.y - b.y || a.x - b.x)
+        : trial.targetDots;
+
+      orderedTargets.forEach((pt, idx) => {
+        const el = document.createElement("div");
+        el.className = revealClass ? `peripheral-dot ${revealClass}` : "peripheral-dot";
+        el.style.width = `${dotSize}px`;
+        el.style.height = `${dotSize}px`;
+        el.style.left = `${pt.x}px`;
+        el.style.top = `${pt.y}px`;
+        if (revealClass) {
+          const tag = document.createElement("span");
+          tag.className = "dot-index-tag";
+          tag.textContent = String(idx + 1);
+          el.appendChild(tag);
+        }
+        frag.appendChild(el);
+      });
+
+      dom.dotsLayer.innerHTML = "";
+      dom.dotsLayer.appendChild(frag);
+      return;
+    }
+
+    if (trial.mode === "word") {
       const el = document.createElement("div");
-      el.className = "peripheral-dot";
+      el.className = revealClass ? `peripheral-word ${revealClass}` : "peripheral-word";
+      el.style.left = `${trial.position.x}px`;
+      el.style.top = `${trial.position.y}px`;
+      el.textContent = trial.targetWord;
+      dom.dotsLayer.innerHTML = "";
+      dom.dotsLayer.appendChild(el);
+      return;
+    }
+
+    if (trial.mode === "duel") {
+      const frag = document.createDocumentFragment();
+      const dotSize = state.settings.dotSize;
+
+      const appendCluster = (dots, side) => {
+        const isWinner = side === trial.answerSide;
+        const dotClass = !revealClass
+          ? "peripheral-dot"
+          : isWinner
+          ? "peripheral-dot reveal-correct"
+          : revealClass === "reveal-wrong"
+          ? "peripheral-dot reveal-wrong"
+          : "peripheral-dot";
+
+        for (const pt of dots) {
+          const el = document.createElement("div");
+          el.className = dotClass;
+          el.style.width = `${dotSize}px`;
+          el.style.height = `${dotSize}px`;
+          el.style.left = `${pt.x}px`;
+          el.style.top = `${pt.y}px`;
+          frag.appendChild(el);
+        }
+
+        if (revealClass && dots.length > 0) {
+          const avgX = dots.reduce((s, p) => s + p.x, 0) / dots.length;
+          const minY = Math.min(...dots.map((p) => p.y));
+          const badge = document.createElement("div");
+          badge.className = isWinner ? "duel-count-badge winner" : "duel-count-badge";
+          badge.style.left = `${avgX}px`;
+          badge.style.top = `${Math.max(46, minY - 26)}px`;
+          badge.textContent = `${side === "left" ? "왼쪽" : "오른쪽"} ${dots.length}개`;
+          frag.appendChild(badge);
+        }
+      };
+
+      appendCluster(trial.leftDots, "left");
+      appendCluster(trial.rightDots, "right");
+
+      dom.dotsLayer.innerHTML = "";
+      dom.dotsLayer.appendChild(frag);
+      return;
+    }
+
+    renderDots(trial.dots, state.settings.dotSize, revealClass);
+  }
+
+  function renderDots(dots, dotSize, revealClass) {
+    const frag = document.createDocumentFragment();
+    const orderedDots = revealClass
+      ? [...dots].sort((a, b) => a.y - b.y || a.x - b.x)
+      : dots;
+
+    orderedDots.forEach((pt, idx) => {
+      const el = document.createElement("div");
+      el.className = revealClass ? `peripheral-dot ${revealClass}` : "peripheral-dot";
       el.style.width = `${dotSize}px`;
       el.style.height = `${dotSize}px`;
       el.style.left = `${pt.x}px`;
       el.style.top = `${pt.y}px`;
+      if (revealClass) {
+        const tag = document.createElement("span");
+        tag.className = "dot-index-tag";
+        tag.textContent = String(idx + 1);
+        el.appendChild(tag);
+      }
       frag.appendChild(el);
-    }
+    });
     dom.dotsLayer.innerHTML = "";
     dom.dotsLayer.appendChild(frag);
   }
@@ -975,14 +1496,14 @@
     dom.dotsLayer.innerHTML = "";
   }
 
-  function showFeedback(isCorrect, actualCount) {
+  function showFeedback(isCorrect, text) {
     dom.feedbackRing.className = `feedback-ring ${isCorrect ? "correct" : "wrong"}`;
     if (isCorrect) {
       dom.feedbackLabel.className = "feedback-label show-correct";
-      dom.feedbackLabel.textContent = "";
+      dom.feedbackLabel.textContent = text || "정답!";
     } else {
       dom.feedbackLabel.className = "feedback-label show-wrong";
-      dom.feedbackLabel.textContent = `정답 ${actualCount}`;
+      dom.feedbackLabel.textContent = text || "오답";
     }
   }
 
@@ -1006,7 +1527,10 @@
         ? `${state.currentRadiusX}px (제한 ${effective}px)`
         : `${state.currentRadiusX}px`;
 
-    if (state.activeFormat === "timed") {
+    if (state.activeFormat === "sprint") {
+      dom.hudProgress.textContent = `연속 ${state.streak} / ${SPRINT_STREAK_TARGET}`;
+      dom.hudScore.textContent = `${state.sprintScore.toLocaleString()}점`;
+    } else if (state.activeFormat === "timed") {
       dom.hudProgress.textContent = `연속 ${state.streak} / ${TIMED_STREAK_TARGET}`;
     } else {
       dom.hudProgress.textContent = `${Math.min(state.trialIndex + 1, TRIALS_PER_ROUND)} / ${TRIALS_PER_ROUND}`;
@@ -1078,6 +1602,10 @@
       return;
     }
 
+    if (ChunkReader && ChunkReader.handleKeyDown(e)) {
+      return;
+    }
+
     if (e.key === "Escape") {
       if (state.settingsOpen) {
         toggleSettings(false);
@@ -1107,8 +1635,31 @@
       return;
     }
 
-    // Active trial: 1~9 keys (top row + numpad)
+    if (state.phase === "FEEDBACK") {
+      if (e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        const fn = state.feedbackNextAction;
+        clearTrialTimers();
+        if (fn) fn();
+      }
+      return;
+    }
+
+    // Active trial inputs by mode
     if (state.phase === "STIMULUS" || state.phase === "WAITING_ANSWER") {
+      const mode = state.currentTrial?.mode;
+
+      if (mode === "duel") {
+        if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A" || e.key === "1") {
+          e.preventDefault();
+          handleAnswer("left");
+        } else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D" || e.key === "2") {
+          e.preventDefault();
+          handleAnswer("right");
+        }
+        return;
+      }
+
       let digit = null;
       if (e.key >= "1" && e.key <= "9") {
         digit = Number(e.key);
@@ -1116,6 +1667,15 @@
         const n = Number(e.code.replace("Numpad", ""));
         if (n >= 1 && n <= 9) digit = n;
       }
+
+      if (mode === "word") {
+        if (digit !== null && digit >= 1 && digit <= 4) {
+          e.preventDefault();
+          handleAnswer(digit);
+        }
+        return;
+      }
+
       if (digit !== null) {
         e.preventDefault();
         handleAnswer(digit);
@@ -1132,6 +1692,7 @@
       clearTimeout(state.phaseTimer);
       state.phaseTimer = null;
     }
+    state.feedbackNextAction = null;
   }
 
   function clearAllTimers() {

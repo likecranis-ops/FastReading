@@ -6,7 +6,86 @@
     mixed: "혼합",
     cluster: "경계 집중",
     circle: "원주 분산",
+    duel: "좌우 대결",
+    word: "단어 포착",
+    decoy: "미끼 필터",
+    chunk: "문장 청크",
   };
+
+  const DAY_LABELS = ["일", "월", "화", "수", "목", "금", "토"];
+
+  function parseDateKey(dateKey) {
+    const [y, m, d] = dateKey.split("-").map(Number);
+    return new Date(y, m - 1, d);
+  }
+
+  function shiftDateKey(dateObj, deltaDays) {
+    const Storage = global.FastReading.Storage;
+    const copy = new Date(dateObj.getFullYear(), dateObj.getMonth(), dateObj.getDate() + deltaDays);
+    return Storage.getLocalDateKey(copy);
+  }
+
+  function computeAttendanceStreak(allRounds) {
+    const Storage = global.FastReading.Storage;
+    const dateSet = new Set();
+    for (const r of allRounds || []) {
+      const key = r.dateKey || (r.timestamp ? Storage.getLocalDateKey(new Date(r.timestamp)) : null);
+      if (key) dateSet.add(key);
+    }
+
+    const now = new Date();
+    const todayKey = Storage.getLocalDateKey(now);
+    const yesterdayKey = shiftDateKey(now, -1);
+    const todayDone = dateSet.has(todayKey);
+
+    // Current consecutive attendance streak
+    let currentStreak = 0;
+    if (todayDone || dateSet.has(yesterdayKey)) {
+      let offset = todayDone ? 0 : -1;
+      while (dateSet.has(shiftDateKey(now, offset))) {
+        currentStreak++;
+        offset--;
+      }
+    }
+
+    // All-time best consecutive streak
+    const sortedKeys = Array.from(dateSet).sort();
+    let bestStreak = 0;
+    let run = 0;
+    let prevDate = null;
+    for (const key of sortedKeys) {
+      const dt = parseDateKey(key);
+      if (prevDate) {
+        const diffDays = Math.round((dt - prevDate) / 86400000);
+        run = diffDays === 1 ? run + 1 : 1;
+      } else {
+        run = 1;
+      }
+      if (run > bestStreak) bestStreak = run;
+      prevDate = dt;
+    }
+
+    // Last 7 days calendar strip (oldest -> today)
+    const last7Days = [];
+    for (let offset = -6; offset <= 0; offset++) {
+      const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+      const key = Storage.getLocalDateKey(dt);
+      last7Days.push({
+        dateKey: key,
+        dayLabel: DAY_LABELS[dt.getDay()],
+        done: dateSet.has(key),
+        isToday: offset === 0,
+      });
+    }
+
+    return {
+      currentStreak,
+      bestStreak,
+      todayDone,
+      totalDays: dateSet.size,
+      last7Days,
+    };
+  }
 
   function filterRoundsByMode(rounds, modeFilter) {
     if (!modeFilter || modeFilter === "all") return rounds;
@@ -14,14 +93,16 @@
   }
 
   function getBest100OfRecord(r) {
-    if (r.format === "timed") {
+    if (r.format === "timed" || r.format === "sprint") {
       return r.best100Px || null;
     }
     return r.perfect ? r.radiusX : null;
   }
 
   function getStartRadiusOfRecord(r) {
-    return r.format === "timed" ? (r.startRadiusX || r.radiusX) : r.radiusX;
+    return r.format === "timed" || r.format === "sprint"
+      ? r.startRadiusX || r.radiusX
+      : r.radiusX;
   }
 
   function computeSummary(allRounds, modeFilter) {
@@ -160,13 +241,14 @@
   }
 
   function renderChart(container, rounds, modeFilter) {
-    if (!rounds || rounds.length === 0) {
+    const chartRounds = (rounds || []).filter((r) => r.format !== "chunk");
+    if (chartRounds.length === 0) {
       const modeName = MODE_LABELS[modeFilter] || "전체";
-      container.innerHTML = `<div class="empty-state">[${modeName}] 모드에 아직 저장된 기록이 없습니다.</div>`;
+      container.innerHTML = `<div class="empty-state">[${modeName}] 모드에 아직 저장된 반지름 기록이 없습니다.</div>`;
       return;
     }
 
-    const recent = rounds.slice(-30);
+    const recent = chartRounds.slice(-30);
     const width = 680;
     const height = 155;
     const padL = 44;
@@ -176,7 +258,9 @@
     const plotW = width - padL - padR;
     const plotH = height - padT - padB;
 
-    const values = recent.map((r) => (r.format === "timed" ? (r.nextRadiusX || r.radiusX) : r.radiusX));
+    const values = recent.map((r) =>
+      r.format === "timed" || r.format === "sprint" ? r.nextRadiusX || r.radiusX : r.radiusX
+    );
     const minVal = Math.max(0, Math.min(...values) - 20);
     const maxVal = Math.max(...values) + 20;
     const range = Math.max(20, maxVal - minVal);
@@ -207,7 +291,8 @@
       .map((r, i) => {
         const cx = getX(i).toFixed(1);
         const cy = getY(values[i]).toFixed(1);
-        const isPerfect = r.format === "timed" ? r.stagesCleared > 0 : r.perfect;
+        const isPerfect =
+          r.format === "timed" || r.format === "sprint" ? r.stagesCleared > 0 : r.perfect;
         const fill = isPerfect ? "#2563eb" : r.passed ? "#16a34a" : "#ffffff";
         const stroke = isPerfect ? "#2563eb" : r.passed ? "#16a34a" : "#94a3b8";
         const modeTxt = MODE_LABELS[r.mode] || r.mode;
@@ -310,14 +395,29 @@
           ).padStart(2, "0")}`;
           const modeLabel = MODE_LABELS[r.mode] || r.mode;
           const isTimed = r.format === "timed";
-          const formatLabel = isTimed ? `시간제 ${r.durationMin || 10}분` : "10회 라운드";
-          const radiusText =
-            isTimed && r.startRadiusX && r.nextRadiusX && r.nextRadiusX !== r.startRadiusX
-              ? `<strong>${r.startRadiusX}→${r.nextRadiusX}px</strong>`
-              : `<strong>${r.radiusX} px</strong>`;
+          const isSprint = r.format === "sprint";
+          const isChunk = r.format === "chunk";
+          const formatLabel = isChunk
+            ? "문장 청크"
+            : isSprint
+            ? "60초 어택"
+            : isTimed
+            ? `시간제 ${r.durationMin || 10}분`
+            : "10회 라운드";
+          const radiusText = isChunk
+            ? `<strong>${r.wpm || 350} WPM</strong>`
+            : (isTimed || isSprint) && r.startRadiusX && r.nextRadiusX && r.nextRadiusX !== r.startRadiusX
+            ? `<strong>${r.startRadiusX}→${r.nextRadiusX}px</strong>`
+            : `<strong>${r.radiusX} px</strong>`;
 
           let badge;
-          if (isTimed) {
+          if (isChunk) {
+            badge = `<span class="pill-pass">${r.wordsRead || 0}어절 완독</span>`;
+          } else if (isSprint) {
+            badge = `<span class="pill-perfect">${(r.score || 0).toLocaleString()}점${
+              r.isNewBest ? " 🏆" : ""
+            }</span>`;
+          } else if (isTimed) {
             badge =
               r.stagesCleared > 0
                 ? `<span class="pill-perfect">${r.stagesCleared}단계 상승</span>`
@@ -334,13 +434,17 @@
               : `<span class="pill-retry">재도전</span>`;
           }
 
+          const resultText = isChunk
+            ? `${r.chunkSize || 2}어절 · ${r.layout === "split" ? "좌우분리" : "중앙"}`
+            : `${r.correct}/${r.total} (${r.rate}%)`;
+
           return `
             <tr>
               <td>${timeStr}</td>
               <td>${formatLabel}</td>
               <td>${modeLabel}</td>
               <td>${radiusText}</td>
-              <td>${r.correct}/${r.total} (${r.rate}%)</td>
+              <td>${resultText}</td>
               <td>${badge}</td>
             </tr>
           `;
@@ -353,6 +457,7 @@
   global.FastReading.Stats = {
     MODE_LABELS,
     computeSummary,
+    computeAttendanceStreak,
     renderStatsModal,
   };
 })(window);

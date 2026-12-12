@@ -18,9 +18,12 @@
 
     <!-- Center fixation dot (M1) -->
     <div id="center-dot-wrap" class="center-dot-wrap" aria-hidden="true">
+      <div id="combo-aura" class="combo-aura"></div>
       <div id="feedback-ring" class="feedback-ring"></div>
       <div id="center-dot" class="center-dot"></div>
+      <div id="combo-badge" class="combo-badge"></div>
       <div id="feedback-label" class="feedback-label"></div>
+      <div id="floating-score-layer" class="floating-score-layer"></div>
     </div>
   </main>
 
@@ -43,6 +46,8 @@
       <span id="hud-progress">1 / 10</span>
       <span class="dot-sep hidden" id="hud-timer-sep">·</span>
       <span id="hud-timer" class="hud-timer hidden">10:00</span>
+      <span class="dot-sep hidden" id="hud-score-sep">·</span>
+      <span id="hud-score" class="hud-score hidden">0점</span>
       <span class="dot-sep">·</span>
       <span id="hud-mode-tag">집중형</span>
     </div>
@@ -92,6 +97,23 @@
     </div>
 
     <div class="setting-group">
+      <label for="input-review-sec">
+        답변 후 점 확인 시간 (초)
+        <span class="setting-hint">정답/오답 시 점 모양 표시 · Space로 즉시 넘김</span>
+      </label>
+      <div class="input-row">
+        <input type="number" id="input-review-sec" min="0" max="5" step="0.1" value="1.5" />
+        <span class="unit">초</span>
+      </div>
+      <div class="chip-row" data-target="input-review-sec">
+        <button type="button" class="chip" data-value="0.8">0.8초</button>
+        <button type="button" class="chip" data-value="1.5">1.5초</button>
+        <button type="button" class="chip" data-value="2.5">2.5초</button>
+        <button type="button" class="chip" data-value="3.5">3.5초</button>
+      </div>
+    </div>
+
+    <div class="setting-group">
       <label for="input-step-z">
         스테이지 상승폭 <strong>Z</strong> (px)
         <span class="setting-hint">승급 조건 달성 시 반지름 증가량</span>
@@ -127,10 +149,13 @@
 
     <div class="setting-group">
       <label>문제 출제 유형 (M2)</label>
-      <div class="segmented" id="settings-mode-group">
+      <div class="segmented segmented-wrap" id="settings-mode-group">
         <button type="button" class="seg-btn" data-mode="mixed">혼합</button>
         <button type="button" class="seg-btn" data-mode="cluster">경계 집중</button>
         <button type="button" class="seg-btn" data-mode="circle">원주 분산</button>
+        <button type="button" class="seg-btn" data-mode="duel">좌우 대결</button>
+        <button type="button" class="seg-btn" data-mode="word">단어 포착</button>
+        <button type="button" class="seg-btn" data-mode="decoy">미끼 필터</button>
       </div>
     </div>
 
@@ -144,6 +169,14 @@
     </div>
 
     <div class="setting-group toggle-row">
+      <label for="toggle-sound">
+        사운드 효과음
+        <span class="setting-hint">콤보 음계·승급 팡파르·피버 사운드</span>
+      </label>
+      <input type="checkbox" id="toggle-sound" checked />
+    </div>
+
+    <div class="setting-group toggle-row">
       <label for="toggle-guide">
         경계 가이드 표시 (연습용)
         <span class="setting-hint">기본 꺼짐 (M2)</span>
@@ -152,8 +185,8 @@
     </div>
   </aside>
 
-  <!-- Bottom Answer Pad (M3: keyboard 1~9 + clickable buttons) -->
-  <div id="answer-bar" class="answer-bar hidden" role="group" aria-label="점 개수 선택">
+  <!-- Bottom Answer Pad (M3: keyboard 1~9 / Left-Right / Word 1~4) -->
+  <div id="answer-bar" class="answer-bar hidden" role="group" aria-label="답 입력">
     <div class="answer-buttons" id="answer-buttons">
       <button type="button" class="num-btn" data-num="1">1</button>
       <button type="button" class="num-btn" data-num="2">2</button>
@@ -165,7 +198,24 @@
       <button type="button" class="num-btn" data-num="8">8</button>
       <button type="button" class="num-btn" data-num="9">9</button>
     </div>
-    <div class="answer-hint">중앙 점에 시선을 고정한 채 숫자키 <strong>1~9</strong> 또는 버튼을 누르세요</div>
+
+    <div class="duel-buttons hidden" id="duel-buttons">
+      <button type="button" class="duel-btn" data-side="left">
+        <kbd>←</kbd> 왼쪽이 많음
+      </button>
+      <button type="button" class="duel-btn" data-side="right">
+        오른쪽이 많음 <kbd>→</kbd>
+      </button>
+    </div>
+
+    <div class="word-buttons hidden" id="word-buttons">
+      <button type="button" class="word-choice-btn" data-choice="1"><kbd>1</kbd><span>-</span></button>
+      <button type="button" class="word-choice-btn" data-choice="2"><kbd>2</kbd><span>-</span></button>
+      <button type="button" class="word-choice-btn" data-choice="3"><kbd>3</kbd><span>-</span></button>
+      <button type="button" class="word-choice-btn" data-choice="4"><kbd>4</kbd><span>-</span></button>
+    </div>
+
+    <div class="answer-hint" id="answer-hint">중앙 점에 시선을 고정한 채 숫자키 <strong>1~9</strong> 또는 버튼을 누르세요</div>
   </div>
 
   <!-- Start Screen Overlay (O2 + O1 Quick Summary) -->
@@ -196,36 +246,64 @@
         <button type="button" id="btn-open-stats" class="btn-outline-sm">통계표 보기</button>
       </div>
 
-      <!-- Training Format Selector (10-Round vs Timed Mode) -->
+      <!-- Attendance Streak Bar -->
+      <div class="streak-bar" id="streak-bar">
+        <div class="streak-info">
+          <span class="streak-fire" id="streak-fire">🔥</span>
+          <div>
+            <strong class="streak-title" id="streak-title">0일 연속 출석</strong>
+            <span class="streak-sub" id="streak-sub">오늘 첫 트레이닝으로 스트릭을 시작하세요!</span>
+          </div>
+        </div>
+        <div class="streak-days" id="streak-days" aria-label="최근 7일 출석 현황"></div>
+      </div>
+
+      <!-- Training Format Selector (10-Round vs Timed vs 60s Sprint) -->
       <div class="section-block">
         <span class="section-label">진행 방식</span>
-        <div class="format-cards" id="start-format-cards">
+        <div class="format-cards format-cards-3" id="start-format-cards">
           <button type="button" class="mode-card" data-format="round">
-            <strong>10회 라운드 모드</strong>
-            <span>10회 중 90% 이상 시 자동 다음 스테이지</span>
+            <strong>10회 라운드</strong>
+            <span>10회 중 90% 이상 시 다음 스테이지</span>
           </button>
           <button type="button" class="mode-card" data-format="timed">
-            <strong>시간제한 모드 (<em id="format-timed-label">10</em>분)</strong>
-            <span>9개 연속 정답 시 자동 다음 스테이지</span>
+            <strong>시간제한 (<em id="format-timed-label">10</em>분)</strong>
+            <span>9연속 정답 시 자동 다음 스테이지</span>
+          </button>
+          <button type="button" class="mode-card sprint-card" data-format="sprint">
+            <strong>⚡ 60초 스피드 어택</strong>
+            <span id="format-sprint-best">콤보·속도 보너스 최고점 도전!</span>
           </button>
         </div>
       </div>
 
-      <!-- Mode Selector (M2: Cluster vs Circle vs Mixed) -->
+      <!-- Mode Selector (M2: Cluster, Circle, Mixed, Duel, Word) -->
       <div class="section-block">
         <span class="section-label">문제 유형</span>
-        <div class="mode-cards" id="start-mode-cards">
+        <div class="mode-cards mode-cards-5" id="start-mode-cards">
           <button type="button" class="mode-card" data-mode="mixed">
-            <strong>혼합 (추천)</strong>
-            <span>집중형 + 분산형 랜덤 출제</span>
+            <strong>혼합 (점 1~9)</strong>
+            <span>집중형 + 분산형 랜덤</span>
           </button>
           <button type="button" class="mode-card" data-mode="cluster">
             <strong>경계 집중형</strong>
-            <span>정사각형 경계 한 곳에 몰림</span>
+            <span>경계 한 곳에 몰림</span>
           </button>
           <button type="button" class="mode-card" data-mode="circle">
             <strong>원주 분산형</strong>
-            <span>반지름 X 원주 위에 흩어짐</span>
+            <span>원주 위에 흩어짐</span>
+          </button>
+          <button type="button" class="mode-card" data-mode="duel">
+            <strong>⚡ 좌우 대결</strong>
+            <span>점이 많은 쪽 ← / →</span>
+          </button>
+          <button type="button" class="mode-card" data-mode="word">
+            <strong>📖 단어 포착</strong>
+            <span>주변 단어 4지선다</span>
+          </button>
+          <button type="button" class="mode-card" data-mode="decoy">
+            <strong>🎯 미끼 필터</strong>
+            <span>파란 미끼 무시 · 검은 점만</span>
           </button>
         </div>
       </div>
@@ -269,9 +347,12 @@
         <button type="button" id="btn-start-settings" class="link-btn">우상단 ⚙️에서 변경</button>
       </div>
 
-      <div class="action-row">
+      <div class="action-row action-row-dual">
         <button type="button" id="btn-start-game" class="btn-primary">
           트레이닝 시작 <kbd>Space</kbd>
+        </button>
+        <button type="button" id="btn-open-chunk" class="btn-chunk-launch">
+          📚 내 텍스트 청크 읽기
         </button>
       </div>
     </div>
@@ -286,15 +367,15 @@
 
       <div class="round-stats-grid">
         <div class="round-stat">
-          <span class="metric-label">정답 / 시도</span>
+          <span class="metric-label" id="session-stat1-label">정답 / 시도</span>
           <strong id="session-score">0 / 0</strong>
         </div>
         <div class="round-stat">
-          <span class="metric-label">성공률</span>
+          <span class="metric-label" id="session-stat2-label">성공률</span>
           <strong id="session-rate">0%</strong>
         </div>
         <div class="round-stat">
-          <span class="metric-label">승급 스테이지</span>
+          <span class="metric-label" id="session-stat3-label">승급 스테이지</span>
           <strong id="session-stages">0회</strong>
         </div>
       </div>
@@ -334,6 +415,10 @@
         <button type="button" class="filter-tab" data-filter="mixed" role="tab">혼합</button>
         <button type="button" class="filter-tab" data-filter="cluster" role="tab">경계 집중</button>
         <button type="button" class="filter-tab" data-filter="circle" role="tab">원주 분산</button>
+        <button type="button" class="filter-tab" data-filter="duel" role="tab">좌우 대결</button>
+        <button type="button" class="filter-tab" data-filter="word" role="tab">단어 포착</button>
+        <button type="button" class="filter-tab" data-filter="decoy" role="tab">미끼 필터</button>
+        <button type="button" class="filter-tab" data-filter="chunk" role="tab">문장 청크</button>
       </div>
 
       <!-- KPI Cards -->
@@ -418,9 +503,125 @@
     </div>
   </section>
 
+  <!-- Chunk Reader Setup Modal (Custom Text / Sentence Chunk Mode) -->
+  <section id="chunk-setup-overlay" class="overlay hidden">
+    <div class="card chunk-setup-card">
+      <div class="stats-header">
+        <div>
+          <h2>📚 내 텍스트 / 문장 청크 모드</h2>
+          <p class="subtitle">원하는 글이나 기사·책 문단을 붙여넣고 1~4어절 단위로 속독 훈련을 하세요</p>
+        </div>
+        <button id="btn-close-chunk" class="close-btn" aria-label="청크 설정 닫기">&times;</button>
+      </div>
+
+      <div class="chunk-sample-row">
+        <span class="section-label">샘플 지문:</span>
+        <button type="button" class="chip chunk-sample-btn" data-sample="speed">속독과 독시야</button>
+        <button type="button" class="chip chunk-sample-btn" data-sample="space">우주와 별빛</button>
+        <button type="button" class="chip chunk-sample-btn" data-sample="habit">습관의 힘</button>
+      </div>
+
+      <textarea
+        id="chunk-textarea"
+        class="chunk-textarea"
+        rows="6"
+        placeholder="읽고 싶은 문단이나 기사, 책 내용을 여기에 붙여넣으세요..."
+      ></textarea>
+      <div class="chunk-meta-hint" id="chunk-word-count">총 0어절 · 0청크</div>
+
+      <div class="chunk-controls-grid">
+        <div class="setting-group">
+          <label>
+            읽기 속도: <strong id="chunk-wpm-value">350 WPM</strong>
+            <span class="setting-hint">읽기 중 ↑ / ↓ 키로 실시간 조절 가능</span>
+          </label>
+          <input type="range" id="chunk-wpm-slider" min="150" max="900" step="25" value="350" class="range-slider" />
+        </div>
+
+        <div class="setting-group">
+          <label>한 번에 보여줄 청크 크기</label>
+          <div class="segmented segmented-4" id="chunk-size-group">
+            <button type="button" class="seg-btn" data-size="1">1어절</button>
+            <button type="button" class="seg-btn" data-size="2">2어절</button>
+            <button type="button" class="seg-btn" data-size="3">3어절</button>
+            <button type="button" class="seg-btn" data-size="4">4어절</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <label>표시 방식</label>
+        <div class="segmented segmented-2" id="chunk-layout-group">
+          <button type="button" class="seg-btn" data-layout="center">중앙 집중 (RSVP 플래시)</button>
+          <button type="button" class="seg-btn" data-layout="split">좌·우 분리 (독시야 확장)</button>
+        </div>
+      </div>
+
+      <div class="setting-group hidden" id="chunk-gap-row">
+        <label>
+          좌·우 분리 간격: <strong id="chunk-gap-value">110 px</strong>
+          <span class="setting-hint">중앙 점을 보며 양옆 어절을 동시에 포착합니다</span>
+        </label>
+        <input type="range" id="chunk-gap-slider" min="50" max="240" step="10" value="110" class="range-slider" />
+      </div>
+
+      <div class="action-row">
+        <button type="button" id="btn-start-chunk" class="btn-primary">
+          청크 읽기 시작 ▶
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Chunk Reader Fullscreen Stage -->
+  <section id="chunk-stage" class="chunk-stage hidden" aria-label="문장 청크 속독 화면">
+    <div class="chunk-progress-bar">
+      <div id="chunk-progress-fill" class="chunk-progress-fill"></div>
+    </div>
+
+    <div class="chunk-top-hud">
+      <span id="chunk-hud-info" class="hud-pill">1 / 10 청크 · 350 WPM</span>
+    </div>
+
+    <div id="chunk-center-guide" class="chunk-center-guide">
+      <div class="chunk-focus-notch top"></div>
+      <div id="chunk-single-text" class="chunk-single-text"></div>
+      <div id="chunk-split-wrap" class="chunk-split-wrap hidden">
+        <span id="chunk-split-left" class="chunk-split-half left"></span>
+        <span class="chunk-split-dot"></span>
+        <span id="chunk-split-right" class="chunk-split-half right"></span>
+      </div>
+      <div class="chunk-focus-notch bottom"></div>
+    </div>
+
+    <div id="chunk-done-banner" class="chunk-done-banner hidden">
+      <div class="result-badge success">📚 청크 완독 완료!</div>
+      <p id="chunk-done-summary" class="chunk-done-summary"></p>
+      <div class="chunk-done-actions">
+        <button type="button" id="btn-chunk-done-replay" class="btn-primary">다시 읽기</button>
+        <button type="button" id="btn-chunk-done-edit" class="btn-outline">텍스트 변경</button>
+        <button type="button" id="btn-chunk-done-home" class="btn-outline">시작 화면</button>
+      </div>
+    </div>
+
+    <div class="chunk-bottom-bar">
+      <div class="chunk-control-buttons">
+        <button type="button" id="btn-chunk-slower" class="chunk-ctrl-btn" title="속도 -50 (↓)">-50 WPM</button>
+        <button type="button" id="btn-chunk-pause" class="chunk-ctrl-btn primary" title="일시정지/재개 (Space)">⏸ 일시정지</button>
+        <button type="button" id="btn-chunk-faster" class="chunk-ctrl-btn" title="속도 +50 (↑)">+50 WPM</button>
+        <button type="button" id="btn-chunk-restart" class="chunk-ctrl-btn">↺ 처음</button>
+        <button type="button" id="btn-chunk-edit" class="chunk-ctrl-btn">✏️ 텍스트</button>
+        <button type="button" id="btn-chunk-exit" class="chunk-ctrl-btn">나가기 (Esc)</button>
+      </div>
+      <div class="answer-hint"><strong>Space</strong> 일시정지 · <strong>← / →</strong> 이전/다음 청크 · <strong>↑ / ↓</strong> 속도 조절</div>
+    </div>
+  </section>
+
   <script src="js/storage.js"></script>
+  <script src="js/sound.js"></script>
   <script src="js/generator.js"></script>
   <script src="js/stats.js"></script>
+  <script src="js/chunk.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
